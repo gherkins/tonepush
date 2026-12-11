@@ -62,6 +62,9 @@ pub mod key {
     pub const PAIRED_MODEL: i64 = 26;
     /// Preset document on a write-preset request.
     pub const DOCUMENT: i64 = 110;
+    /// A whole slot as the preset document holds it, `{19: kind, 20: body}`,
+    /// on an insert-block request. The keys inside are the document's own.
+    pub const SLOT: i64 = 99;
     /// Zero-based snapshot index.
     pub const SNAPSHOT: i64 = 92;
 
@@ -222,6 +225,13 @@ pub mod op {
     pub const UPLOAD_IR: i64 = 9;
     /// `{112: slot}` - empty an impulse response slot. Control channel.
     pub const CLEAR_IR: i64 = 15;
+    /// Put a block into an empty slot, as HX Edit does when a model is
+    /// dropped there: `{98: block, 99: {19: 6, 20: {24: {23: paired, 25:
+    /// model, 26: second model or -1}, 9: engine class, 10: true}}}`. The
+    /// slot is written the way the document holds one: kind 6 (a block), its
+    /// model descriptor, its engine class and switched on. Answered like
+    /// [`SET_MODEL`], with the new slot and its default values.
+    pub const INSERT_BLOCK: i64 = 39;
     /// `{98: block, 100: {23: paired, 25: model, 26: second model or -1}}`
     pub const SET_MODEL: i64 = 40;
     /// `{98: block, 26: path}` - move the editing cursor, which the front panel

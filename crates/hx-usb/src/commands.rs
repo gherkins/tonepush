@@ -903,6 +903,61 @@ impl Session {
         )
     }
 
+    /// Put a block into an empty slot, the way HX Edit does when a model is
+    /// dropped onto one: opcode 39, carrying the slot as the preset document
+    /// holds it.
+    ///
+    /// [`set_model`](Self::set_model) is for a slot that already holds a
+    /// block. `engine` is the slot's engine class (the document's key 9,
+    /// [`hx_proto::preset::Slot::type_tag`]), which HX Edit sends along and
+    /// which `hx_catalog::Catalog::type_tag` derives from the model.
+    ///
+    /// Captured from HX Edit 3.82 on an HX Stomp (3.80), each sent with the
+    /// cursor already on the slot; the cursor is moved there first, as for a
+    /// model change. Single models carried their category's class (1 for
+    /// effects, 8 for a delay, 17 for an amp alone). An amp chosen with its
+    /// cab carried `paired` and engine class 33, which the device kept,
+    /// although presets stored earlier hold 18 for an amp with its cab.
+    pub fn insert_block(
+        &mut self,
+        block: i64,
+        model: u32,
+        paired: Option<u32>,
+        engine: i64,
+    ) -> Result<()> {
+        /// The document's slot kind for an effect, amp or cab.
+        const KIND_BLOCK: i64 = 6;
+        /// The document's keys inside a slot: kind, body, and within the body
+        /// the model descriptor, engine class and on switch.
+        const KIND: i64 = 19;
+        const BODY: i64 = 20;
+        const MODEL_REF: i64 = 24;
+        const ENGINE: i64 = 9;
+        const ENABLED: i64 = 10;
+
+        non_negative(engine, "engine class")?;
+        self.select_block(block)?;
+        self.command(
+            ChannelId::DATA,
+            rpc::op::INSERT_BLOCK,
+            hx_proto::msgmap! {
+                rpc::key::BLOCK => Value::Int(block),
+                rpc::key::SLOT => hx_proto::msgmap! {
+                    KIND => Value::Int(KIND_BLOCK),
+                    BODY => hx_proto::msgmap! {
+                        MODEL_REF => hx_proto::msgmap! {
+                            rpc::key::PAIRED => Value::Bool(paired.is_some()),
+                            rpc::key::MODEL => Value::Int(model as i64),
+                            rpc::key::PAIRED_MODEL => Value::Int(paired.map_or(-1, |p| p as i64)),
+                        },
+                        ENGINE => Value::Int(engine),
+                        ENABLED => Value::Bool(true),
+                    },
+                },
+            },
+        )
+    }
+
     /// Move the editing cursor, which the device's own screen follows.
     pub fn select_block(&mut self, block: i64) -> Result<()> {
         non_negative(block, "block")?;
@@ -1445,6 +1500,147 @@ mod tests {
             .unwrap(),
             Some(rpc::Source::Footswitch(8))
         );
+    }
+}
+
+#[cfg(test)]
+mod insert_tests {
+    use super::*;
+    use crate::fake::{self, Pedal};
+
+    /// A captured request: transaction, slot, model, paired cab, engine
+    /// class and the bytes HX Edit sent.
+    type Captured = (i64, i64, u32, Option<u32>, i64, &'static [u8]);
+
+    /// Opcode 39 requests captured from HX Edit 3.82 on an HX Stomp (3.80):
+    /// a Teemah! into slot 3, a Boctaver into slot 1 and a Kinky Boost into
+    /// slot 2, all of engine class 1; a Simple Delay into slot 2 (class 8),
+    /// a WhoWatt 100 amp into slot 3 (class 17) and the same amp with its
+    /// 4x12 WhoWatt 100 cab, chosen as an Amp+Cab, into slot 4 (class 33).
+    const CAPTURED: [Captured; 6] = [
+        (
+            1017,
+            3,
+            302,
+            None,
+            1,
+            &[
+                0x83, 0x66, 0xcd, 0x03, 0xf9, 0x64, 0x27, 0x65, 0x82, 0x62, 0x03, 0x63, 0x82, 0x13,
+                0x06, 0x14, 0x83, 0x18, 0x83, 0x17, 0xc2, 0x19, 0xcd, 0x01, 0x2e, 0x1a, 0xff, 0x09,
+                0x01, 0x0a, 0xc3,
+            ],
+        ),
+        (
+            1009,
+            1,
+            700,
+            None,
+            1,
+            &[
+                0x83, 0x66, 0xcd, 0x03, 0xf1, 0x64, 0x27, 0x65, 0x82, 0x62, 0x01, 0x63, 0x82, 0x13,
+                0x06, 0x14, 0x83, 0x18, 0x83, 0x17, 0xc2, 0x19, 0xcd, 0x02, 0xbc, 0x1a, 0xff, 0x09,
+                0x01, 0x0a, 0xc3,
+            ],
+        ),
+        (
+            1011,
+            2,
+            388,
+            None,
+            1,
+            &[
+                0x83, 0x66, 0xcd, 0x03, 0xf3, 0x64, 0x27, 0x65, 0x82, 0x62, 0x02, 0x63, 0x82, 0x13,
+                0x06, 0x14, 0x83, 0x18, 0x83, 0x17, 0xc2, 0x19, 0xcd, 0x01, 0x84, 0x1a, 0xff, 0x09,
+                0x01, 0x0a, 0xc3,
+            ],
+        ),
+        (
+            1009,
+            2,
+            80,
+            None,
+            8,
+            &[
+                0x83, 0x66, 0xcd, 0x03, 0xf1, 0x64, 0x27, 0x65, 0x82, 0x62, 0x02, 0x63, 0x82, 0x13,
+                0x06, 0x14, 0x83, 0x18, 0x83, 0x17, 0xc2, 0x19, 0x50, 0x1a, 0xff, 0x09, 0x08, 0x0a,
+                0xc3,
+            ],
+        ),
+        (
+            1011,
+            3,
+            44,
+            None,
+            17,
+            &[
+                0x83, 0x66, 0xcd, 0x03, 0xf3, 0x64, 0x27, 0x65, 0x82, 0x62, 0x03, 0x63, 0x82, 0x13,
+                0x06, 0x14, 0x83, 0x18, 0x83, 0x17, 0xc2, 0x19, 0x2c, 0x1a, 0xff, 0x09, 0x11, 0x0a,
+                0xc3,
+            ],
+        ),
+        (
+            1013,
+            4,
+            44,
+            Some(809),
+            33,
+            &[
+                0x83, 0x66, 0xcd, 0x03, 0xf5, 0x64, 0x27, 0x65, 0x82, 0x62, 0x04, 0x63, 0x82, 0x13,
+                0x06, 0x14, 0x83, 0x18, 0x83, 0x17, 0xc3, 0x19, 0x2c, 0x1a, 0xcd, 0x03, 0x29, 0x09,
+                0x21, 0x0a, 0xc3,
+            ],
+        ),
+    ];
+
+    /// What went out, re-encoded under the captured transaction id so the
+    /// bytes compare whole.
+    fn sent(pedal: &Pedal, at: usize, txn: i64) -> (i64, Vec<u8>) {
+        let (_, _, opcode, args) = &pedal.requests[at];
+        let request = Message::Request {
+            txn,
+            opcode: *opcode,
+            args: args.clone(),
+        };
+        (*opcode, request.encode())
+    }
+
+    /// Every captured insert, the amp with its cab included, byte for byte.
+    #[test]
+    fn an_insert_sends_what_hx_edit_sends() {
+        for (txn, block, model, paired, engine, bytes) in CAPTURED {
+            let pedal = Pedal::new();
+            let mut session = fake::session(&pedal);
+            let before = pedal.lock().unwrap().requests.len();
+
+            session.insert_block(block, model, paired, engine).unwrap();
+
+            let pedal = pedal.lock().unwrap();
+            assert_eq!(pedal.requests.len(), before + 2, "a select and an insert");
+            let (_, _, select, cursor) = &pedal.requests[before];
+            assert_eq!(*select, rpc::op::SELECT_BLOCK);
+            assert_eq!(
+                cursor.get(rpc::key::BLOCK).and_then(Value::as_i64),
+                Some(block),
+                "the cursor goes to the slot first"
+            );
+            assert_eq!(
+                sent(&pedal, before + 1, txn),
+                (rpc::op::INSERT_BLOCK, bytes.to_vec()),
+                "slot {block}, model {model}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_insert_with_a_negative_address_sends_nothing() {
+        let pedal = Pedal::new();
+        let mut session = fake::session(&pedal);
+        let before = pedal.lock().unwrap().requests.len();
+
+        assert!(session.insert_block(-1, 302, None, 1).is_err());
+        assert!(session.insert_block(3, 302, None, -1).is_err());
+
+        assert_eq!(pedal.lock().unwrap().requests.len(), before);
     }
 }
 

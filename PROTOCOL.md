@@ -673,6 +673,7 @@ Two real exchanges from our capture:
 | 23 | current preset metadata | nil - returns `{107, 108, 109: name}` |
 | 24 | fetch object by id | `{118: id}` |
 | 30 | set parameter | `{98: block, 29: true, 26: path, 28: index, 119: value}` |
+| 39 | insert a block into an empty slot | `{98: block, 99: {19: 6, 20: {24: model descriptor, 9: engine class, 10: true}}}` - see below |
 | 41 | enable/bypass block | `{98: block, 59: enabled}` |
 | 88 | select snapshot | `{92: zero-based index}` |
 | 28 | clear block | `{98: block}` - **must be preceded by opcode 78 selecting that block** |
@@ -903,6 +904,28 @@ the operations that change the device speak.
 100 here means "model descriptor" while at the top level of a message it means
 "opcode". Must still be preceded by a select.
 
+**An empty slot gets its block from opcode 39, not 40. [confirmed on an HX
+Stomp]** Dropping a model onto an empty slot in HX Edit 3.82 sends
+`{98: block, 99: {19: 6, 20: {24: {23: false, 25: model, 26: -1}, 9: 1, 10:
+true}}}`: key 99 is the new slot written the way the preset document holds one,
+kind 6 (a block) with its model descriptor, its engine class (`20.9`, below)
+and switched on. It is answered with status 0 and `{13: block, 24: <the new
+slot>}` carrying the model's default values, the same reply opcode 40 gives,
+followed by notification 49 `(0, 5, 10)` `{98: block}`. Captured six times on
+an HX Stomp at 3.80, each with the cursor already on the slot (opcode 78
+before it, or the preset's own cursor): a Teemah!, a Boctaver and a Kinky
+Boost with engine class 1, a Simple Delay with 8, a WhoWatt 100 amp alone
+with 17, and the same amp chosen as an Amp+Cab, `{23: true, 25: 44, 26:
+809}`, with **33**, which the device kept. `model` sends opcode 39 when the
+slot is empty and 40 when it holds a block, moving the cursor there first
+either way, and derives the engine class with `Catalog::type_tag`. It inserts
+single models only, never an amp with its cab.
+
+On the same unit, opcode 40 sent into an empty main-line slot gave a slot
+identical in the document to the one opcode 39 gave for the same model
+(model, engine class, on switch, default values, snapshot states). The only
+difference seen is that HX Edit uses 39.
+
 **Clearing a block requires selecting it first. [confirmed]** Opcode 28 on its
 own is answered with success and changes nothing - the quietest possible
 failure. HX Edit always sends opcode 78 for the same block immediately before,
@@ -1072,6 +1095,7 @@ and reading it back:
 | IR block, 1024-tap | 19 |
 | IR block, 2048-tap | 20 |
 | send/return, looper | 25 |
+| amp with its cab, inserted with opcode 39 by HX Edit 3.82 (one HX Stomp at 3.80) | 33 |
 
 The reading that fits is an **engine or resource class**: simple effects share
 one code, effects needing delay RAM share another, amps their own, the two IR

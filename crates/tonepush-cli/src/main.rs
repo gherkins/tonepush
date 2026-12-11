@@ -159,6 +159,9 @@ enum Cmd {
         state: String,
     },
     /// Change a block's model, by name ("Room") or catalog number.
+    ///
+    /// On an empty slot this puts a new block there, the way HX Edit inserts
+    /// one, which needs HX Edit's catalog installed.
     Model {
         #[arg(value_parser = one_based_i64)]
         block: i64,
@@ -1022,12 +1025,41 @@ fn enable(session: &mut hx_usb::Session, block: i64, on: bool) -> Result<()> {
     Ok(())
 }
 
-/// Swap a block's model, resolving a name through the catalog.
+/// What `model` does to a slot: put a block into it, or change the one there.
+#[derive(Debug, PartialEq, Eq)]
+enum ModelChange {
+    /// The slot is empty: opcode 39, as HX Edit does when a model is dropped
+    /// onto an empty slot.
+    Insert,
+    /// The slot holds something already: opcode 40, as before.
+    Change,
+}
+
+/// An empty slot is inserted into; anything else has its model changed, the
+/// split's type included.
+fn model_change(preset: &hx_proto::Preset, slot: usize) -> Result<ModelChange> {
+    use hx_proto::preset::Kind;
+    let held = preset
+        .slots
+        .get(slot)
+        .with_context(|| format!("no block {}; try `tonepush chain`", slot + 1))?;
+    Ok(match held.kind {
+        Kind::Empty => ModelChange::Insert,
+        Kind::Block if held.model.is_none() => ModelChange::Insert,
+        _ => ModelChange::Change,
+    })
+}
+
+/// Swap a block's model, resolving a name through the catalog, or put a
+/// block into an empty slot.
 fn set_model(session: &mut hx_usb::Session, block: i64, model: &str) -> Result<()> {
+    let catalog = hx_catalog::Catalog::load();
     let number = match model.parse::<u32>() {
         Ok(n) => n,
         Err(_) => {
-            let catalog = hx_catalog::Catalog::load()
+            let catalog = catalog
+                .as_ref()
+                .ok()
                 .context("naming a model needs HX Edit's catalog; use a number instead")?;
             catalog
                 .symbols()
@@ -1042,8 +1074,29 @@ fn set_model(session: &mut hx_usb::Session, block: i64, model: &str) -> Result<(
                 .number
         }
     };
-    session.set_model(block - 1, number)?;
-    println!("block {block} is now model {number}");
+    let preset = session.read_preset()?;
+    match model_change(&preset, (block - 1) as usize)? {
+        ModelChange::Change => {
+            session.set_model(block - 1, number)?;
+            println!("block {block} is now model {number}");
+        }
+        ModelChange::Insert => {
+            // The insert carries the slot's engine class, which only the
+            // catalog can say for a model.
+            let engine = catalog
+                .as_ref()
+                .ok()
+                .and_then(|c| c.type_tag(number, false))
+                .with_context(|| {
+                    format!(
+                        "block {block} is empty, and putting model {number} there needs \
+                         HX Edit's catalog to know what kind of block it is"
+                    )
+                })?;
+            session.insert_block(block - 1, number, None, engine)?;
+            println!("block {block} is now model {number} (inserted)");
+        }
+    }
     Ok(())
 }
 
@@ -2304,6 +2357,50 @@ mod tests {
         assert_eq!(zero_based(1, "blocks").unwrap(), 0);
         assert_eq!(zero_based(5, "blocks").unwrap(), 4);
         assert!(zero_based(0, "blocks").is_err());
+    }
+
+    /// `model` inserts into an empty slot, as HX Edit does, and changes
+    /// whatever else is there, the split's type included.
+    #[test]
+    fn a_model_goes_into_an_empty_slot_and_replaces_an_occupied_one() {
+        use hx_proto::preset::Kind;
+        let preset =
+            hx_proto::Preset::parse(include_bytes!("../../hx-proto/tests/preset.bin")).unwrap();
+        let empty = preset
+            .slots
+            .iter()
+            .position(|s| s.kind == Kind::Empty)
+            .expect("the fixture has an empty slot");
+        let (held, _) = preset.blocks().next().expect("and a block");
+        let split = preset
+            .slots
+            .iter()
+            .position(|s| s.kind == Kind::Split)
+            .expect("and a split");
+
+        assert_eq!(model_change(&preset, empty).unwrap(), ModelChange::Insert);
+        assert_eq!(model_change(&preset, held).unwrap(), ModelChange::Change);
+        assert_eq!(model_change(&preset, split).unwrap(), ModelChange::Change);
+        assert!(model_change(&preset, preset.slots.len()).is_err());
+    }
+
+    /// The engine class an insert of a single model carries comes from the
+    /// catalog, and agrees with every captured single-model insert. Skipped
+    /// without HX Edit.
+    #[test]
+    fn the_captured_inserts_carry_the_catalogs_engine_class() {
+        let Ok(catalog) = hx_catalog::Catalog::load() else {
+            return;
+        };
+        // Teemah!, Kinky Boost, Boctaver, Simple Delay and the WhoWatt 100
+        // amp alone, with the classes HX Edit sent for them.
+        for (model, engine) in [(302, 1), (388, 1), (700, 1), (80, 8), (44, 17)] {
+            assert_eq!(
+                catalog.type_tag(model, false),
+                Some(engine),
+                "model {model}"
+            );
+        }
     }
 
     #[test]

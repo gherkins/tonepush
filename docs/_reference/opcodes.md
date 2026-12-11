@@ -107,6 +107,7 @@ the channel hello.
 | 23 | `0x1080` | connect; after a preset load | nil | `{107, 108, 109: name, 117: bool, 83: [int,int], 92: int}` | [confirmed] |
 | 24 | `0x1080` | connect; Global Settings gear | `{118: object id}` | `{118: id, 119: value}` | [confirmed] |
 | 30 | `0x1080` | any parameter edit | `{98, 29, 26, 28, 119}` - see §4 | echo of the args | [confirmed] |
+| 39 | `0x1080` | drop a model onto an empty slot | `{98: block, 99: {19: 6, 20: {24: {23, 25, 26}, 9: engine class, 10: true}}}` - see §5.3 | `{13: block, 24: <slot object>}` | [confirmed] |
 | 40 | `0x1080` | pick a model in the browser; Redo | `{98: block, 100: {23: bool, 25: model, 26: model}}` | `{13: 1, 24: <slot object>}` | [confirmed] |
 | 42 | `0x1080` | click a routing choice on an Input or Output block | `{98: slot, 51: destination}` | nil | [confirmed] |
 | 41 | `0x1080` | click a block's bypass switch | `{98: block, 59: enabled bool}` | nil | [confirmed] |
@@ -235,7 +236,7 @@ setlist**, not a bank number: the librarian's `05A` is `108: 12`, and 12/3+1 = 5
 | 2 | parameter-array capacity | int | [inferred] |
 | 3 | parameter-array count actually present | int | [inferred] |
 | 4 | parameter value array | array | [confirmed] |
-| 9 | model id, repeated alongside `24.25` | int | [inferred] |
+| 9 | the slot's engine class (PROTOCOL.md, key `20.9`); also sent in op39 | int | [confirmed] |
 | 10 | block enabled | bool | [inferred] |
 | 11 | primary model's parameter group `{2, 3, 4}` | map | [confirmed] |
 | 12 | secondary (cab) model's parameter group | map | [confirmed] |
@@ -259,6 +260,7 @@ setlist**, not a bank number: the librarian's `05A` is `108: 12`, and 12/3+1 = 5
 | 83 | in op23: `[int, int]`, stable per preset, changes with the preset - most likely DSP usage in hundredths of a percent per core | array | [inferred] |
 | 92 | in op23, always 0 | int | [open] |
 | 98 | block index - index into the preset's slot array `0.22[]` | int | [confirmed] |
+| 99 | in op39: the new slot, `{19: kind, 20: body}` as the preset document holds one | map | [confirmed] |
 | 107 | setlist index | int | [confirmed] |
 | 108 | linear zero-based preset index (0..125 on HX Stomp) | int | [confirmed] |
 | 109 | name | string (C string, NUL included in the msgpack length) | [confirmed] |
@@ -562,6 +564,23 @@ Split and join slots put the model id in key `8` instead
 The device supplies the new model's default parameters in the reply. Setting an
 Amp+Cab pair presumably means sending `{23: True, 25: amp, 26: cab}`, but that was
 never captured - **[inferred]**.
+
+A model dropped onto an **empty** slot is not op40 but op39, which writes the
+whole slot (captured later with HX Edit 3.82 on an HX Stomp at 3.80, six
+times, all with the cursor already on the slot):
+
+```
+--> {102: t, 100: 39, 101: {98: 3, 99: {19: 6, 20: {24: {23: False, 25: 302, 26: -1}, 9: 1, 10: True}}}}
+<-- {102: t, 103: 0, 104: {13: 3, 24: <the new slot object>}}
+<-- ev49 {82: 0, 68: 5, 121: 10, 106: {98: 3}}
+```
+
+`19: 6` is the slot kind (a block), `24` the model descriptor, `9` the engine
+class the preset document keeps at `20.9` and `10` the on switch. The captured
+classes: 1 for Teemah!, Boctaver and Kinky Boost, 8 for Simple Delay, 17 for the
+WhoWatt 100 amp alone, and **33** for the same amp chosen as an Amp+Cab, sent as
+`{24: {23: True, 25: 44, 26: 809}, 9: 33, 10: True}` and kept by the device as
+33. The IR, send/return and looper classes are **[inferred]**.
 
 **The device never enumerates models.** All fifteen `CAT-*` marks and `CAT-Distortion-open`
 produced **zero USB traffic**: HX Edit's model browser is

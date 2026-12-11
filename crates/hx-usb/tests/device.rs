@@ -264,6 +264,50 @@ fn writing_a_slot_lands_and_clearing_it_empties_it() {
     assert_reconnectable("writing and clearing a slot");
 }
 
+/// Opcode 39 puts a block into an empty slot of the main line, and clearing
+/// it empties the slot again. Edits the loaded preset's edit buffer only. The
+/// model is a Boctaver (700, engine class 1), whose insert was captured from
+/// HX Edit 3.82 on an HX Stomp.
+#[test]
+#[ignore = "needs an HX device"]
+fn inserting_into_an_empty_slot_and_clearing_it_round_trips() {
+    use hx_proto::preset::Kind;
+    let Some(mut session) = device() else { return };
+
+    let before = session.read_preset().expect("read");
+    let Some((input, output)) = before
+        .layout()
+        .paths
+        .first()
+        .and_then(|p| Some((p.input?, p.output?)))
+    else {
+        eprintln!("SKIPPED: no main line");
+        return;
+    };
+    let Some(slot) = (input + 1..output).find(|&at| {
+        matches!(before.slots[at].kind, Kind::Block | Kind::Empty)
+            && before.slots[at].model.is_none()
+    }) else {
+        eprintln!("SKIPPED: no empty slot on the main line");
+        return;
+    };
+
+    session
+        .insert_block(slot as i64, 700, None, 1)
+        .expect("op 39");
+    let after = session.read_preset().expect("read back");
+    assert_eq!(after.slots[slot].model, Some(700), "the block did not land");
+    assert_eq!(after.slots[slot].type_tag, 1, "engine class");
+
+    session.clear_block(slot as i64).expect("clearing");
+    assert_eq!(
+        session.read_preset().expect("read back").slots[slot].model,
+        None,
+        "the slot did not empty"
+    );
+    assert_healthy(&mut session, "an insert and a clear");
+}
+
 /// A whole setlist read the fast way, which is what a backup does.
 ///
 /// Read-only, and the point is the wall clock: 126 presets used to mean 126
